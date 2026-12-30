@@ -4,6 +4,7 @@ import sqlite3
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 LOGGER = logging.getLogger(__name__)
 
@@ -40,8 +41,16 @@ class BaseAction(ABC):
     if the action cannot be applied to the feed.
     """
 
+    # all actions of a combinable type within a mod are performed as one action, in place of the first of them
+    combinable: ClassVar[bool] = False
+
     def __init__(self, definition: ActionDefinition) -> None:
         self.definition = definition
+        self.combined_actions: list[BaseAction] = [self]
+
+    def combine(self, action: "BaseAction") -> None:
+        """Let apply of this action perform another action of the same combinable type too."""
+        self.combined_actions.append(action)
 
     @abstractmethod
     def apply(self, database: sqlite3.Connection) -> None:

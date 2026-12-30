@@ -34,6 +34,8 @@ class Column:
     part_if: tuple[str, tuple[str, ...]] | None = None
     # a shared record which applies to the whole feed if nothing refers to it
     general_if_unused: bool = False
+    # an empty value means that the row needs all records instead of none
+    empty_refers_to_all: bool = False
 
 
 @dataclass(frozen=True)
@@ -57,8 +59,10 @@ def belongs_to(target: str) -> Column:
     return Column(Relation.BELONGS_TO, target)
 
 
-def refers_to(target: str, part_if: tuple[str, tuple[str, ...]] | None = None) -> Column:
-    return Column(Relation.REFERS_TO, target, part_if=part_if)
+def refers_to(
+    target: str, part_if: tuple[str, tuple[str, ...]] | None = None, empty_refers_to_all: bool = False
+) -> Column:
+    return Column(Relation.REFERS_TO, target, part_if=part_if, empty_refers_to_all=empty_refers_to_all)
 
 
 def describes(target: str) -> Column:
@@ -172,7 +176,8 @@ SCHEMA: Mapping[str, Entity] = {
     }),
     "fare_products": Entity({
         "fare_product_id": identifies_shared("fare_product_id"),
-        "rider_category_id": refers_to("rider_category_id"),
+        # a product without a rider category is available to all of them
+        "rider_category_id": refers_to("rider_category_id", empty_refers_to_all=True),
         "fare_media_id": refers_to("fare_media_id"),
     }),
     "rider_categories": Entity({"rider_category_id": identifies_shared("rider_category_id")}),

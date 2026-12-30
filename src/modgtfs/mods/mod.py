@@ -9,6 +9,7 @@ import yaml
 
 from modgtfs.mods.action_add import AddAction
 from modgtfs.mods.action_remove import RemoveAction
+from modgtfs.mods.action_retain import RetainAction
 from modgtfs.mods.action_update import UpdateAction
 from modgtfs.mods.base_action import DEFAULT_OPTIONS, OPTION_ACTIONS, ActionDefinition, BaseAction
 
@@ -120,6 +121,7 @@ class Mod:
     action_classes: ClassVar[Mapping[str, type[BaseAction]]] = {
         "ADD": AddAction,
         "REMOVE": RemoveAction,
+        "RETAIN": RetainAction,
         "UPDATE": UpdateAction,
     }
 
@@ -129,10 +131,24 @@ class Mod:
         self.actions = tuple(actions)
         
         # created here so that implementations can reject their definition before anything is executed
-        self._implementations = tuple(
-            self.action_classes[action.action](action) if action.action in self.action_classes else None
-            for action in self.actions
-        )
+        self._steps: list[tuple[list[ActionDefinition], BaseAction | None]] = []
+        
+        combined_steps: dict[str, tuple[list[ActionDefinition], BaseAction]] = {}
+        for definition in self.actions:
+            action_class = self.action_classes.get(definition.action)
+            action = action_class(definition) if action_class else None
+
+            if definition.action in combined_steps:
+                definitions, first_action = combined_steps[definition.action]
+                definitions.append(definition)
+                first_action.combine(action)
+                
+                continue
+
+            step = ([definition], action)
+            self._steps.append(step)
+            if action is not None and action.combinable:
+                combined_steps[definition.action] = step
 
     @classmethod
     def load(cls, path: Path) -> Self:
@@ -158,12 +174,14 @@ class Mod:
     def execute(self, database: sqlite3.Connection) -> None:
         LOGGER.info("running mod %s", self.id)
 
-        for definition, implementation in zip(self.actions, self._implementations):
-            LOGGER.info("applying action %s", definition.id)
-            if implementation is None:
-                LOGGER.warning("action type %s is not implemented yet, skipping", definition.action)
+        for definitions, action in self._steps:
+            action_ids = ", ".join(definition.id for definition in definitions)
+            LOGGER.info("applying action %s", action_ids)
+            
+            if action is None:
+                LOGGER.warning("action type %s is not implemented yet, skipping", definitions[0].action)
             else:
                 try:
-                    implementation.apply(database)
+                    action.apply(database)
                 except ValueError as exc:
-                    raise ModError(f"mod {self.id}, action {definition.id}: {exc}") from exc
+                    raise ModError(f"mod {self.id}, action {action_ids}: {exc}") from exc

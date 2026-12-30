@@ -87,7 +87,7 @@ def test_removes_empty_columns_and_entity_if_allowed(database):
 def test_warns_if_no_row_is_removed(database, caplog, match, entity, warned):
     _remove(match, entity, create_entity_if_not_exists=True).apply(database)
 
-    assert (f"no rows removed from entity {entity}" in caplog.messages) is warned
+    assert (f"no matching rows removed from entity {entity}" in caplog.messages) is warned
 
 
 def test_is_applied_by_a_mod(tmp_path, database):
