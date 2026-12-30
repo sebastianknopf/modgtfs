@@ -19,7 +19,6 @@ dist/
 
 # Mods and Project Files
 *.mod
-/mods/
 /input/
 /output/
 
