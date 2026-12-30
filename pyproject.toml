@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77", "setuptools-scm>=8,<10"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "modgtfs"
+dynamic = ["version"]
+description = "Modify and enhance existing GTFS feeds"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+authors = [{name = "modgtfs contributors"}]
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
+[project.scripts]
+modgtfs = "modgtfs.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.setuptools_scm]
+version_file = "src/modgtfs/version.py"
+fallback_version = "0.0.0"
+local_scheme = "no-local-version"
