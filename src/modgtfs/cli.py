@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 from modgtfs.gtfs.exporter import GtfsExporter, GtfsExportError
 from modgtfs.gtfs.importer import GtfsImporter, GtfsImportError
+from modgtfs.mods.mod import Mod, ModError
 
 LOGGER = logging.getLogger(__name__)
 
@@ -62,13 +63,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     LOGGER.debug("output: %s", args.output)
     LOGGER.debug("mods: %s", ", ".join(str(mod) for mod in args.mods))
     LOGGER.debug("database: %s", args.database)
-    LOGGER.warning("applying mods is not implemented yet, the feed is exported unchanged")
 
     try:
+        # load all defined mods and validate them
+        mods = [Mod.load(path) for path in args.mods]
+
+        # open database, run import, apply mods, and export results
         with open_database(args.database) as database:
             GtfsImporter().import_archive(args.input, database)
+            
+            for mod in mods:
+                mod.execute(database)
+            
             GtfsExporter().export_archive(database, args.output)
-    except (GtfsImportError, GtfsExportError, sqlite3.Error, OSError) as exc:
+    
+    except (ModError, GtfsImportError, GtfsExportError, sqlite3.Error, OSError) as exc:
         LOGGER.error("%s", exc)
         return 1
 

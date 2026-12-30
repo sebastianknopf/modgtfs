@@ -1,0 +1,162 @@
+"""Read, validate and execute mod files."""
+import logging
+import sqlite3
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any, ClassVar, Self
+
+import yaml
+
+from modgtfs.mods.base_action import DEFAULT_OPTIONS, OPTION_ACTIONS, ActionDefinition, BaseAction
+
+LOGGER = logging.getLogger(__name__)
+
+ACTION_TYPES = ("ADD", "UPDATE", "REMOVE", "RETAIN", "COMBINE")
+VALUES_REQUIRED = frozenset({"ADD", "UPDATE"})
+MATCH_ALLOWED = frozenset({"UPDATE", "REMOVE", "RETAIN"})
+MATCH_REQUIRED = frozenset({"RETAIN"})
+
+
+class ModError(Exception):
+    """A mod is invalid or cannot be executed."""
+
+
+class _ModLoader(yaml.BaseLoader):
+    """Load all scalars as text, as GTFS values are text, and reject duplicate keys."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict:
+        mapping = super().construct_mapping(node, deep=deep)
+        if len(mapping) != len(node.value):
+            raise yaml.constructor.ConstructorError(None, None, "found duplicate key", node.start_mark)
+
+        return mapping
+
+
+def _check_keys(data: Any, context: str, required: tuple[str, ...], optional: tuple[str, ...]) -> None:
+    if not isinstance(data, dict):
+        raise ModError(f"{context} must be a mapping")
+
+    missing = [key for key in required if key not in data]
+    if missing:
+        raise ModError(f"{context}: missing {', '.join(missing)}")
+
+    unknown = [key for key in data if key not in required + optional]
+    if unknown:
+        raise ModError(f"{context}: unknown {', '.join(unknown)}")
+
+
+def _text(data: dict, key: str, context: str) -> str:
+    value = data[key]
+    if not isinstance(value, str) or not value.strip():
+        raise ModError(f"{context}: {key} must be a non-empty text")
+
+    return value
+
+
+def _columns(data: dict, key: str, context: str) -> dict[str, str]:
+    if key not in data:
+        return {}
+
+    columns = data[key]
+    if (not isinstance(columns, dict) or not columns
+            or not all(name and isinstance(value, str) for name, value in columns.items())):
+        raise ModError(f"{context}: {key} must be a non-empty mapping of column names to values")
+
+    return columns
+
+
+def _options(data: dict, action: str, context: str) -> dict[str, bool]:
+    options = data.get("options") or {}
+    if not isinstance(options, dict):
+        raise ModError(f"{context}: options must be a mapping")
+
+    available = DEFAULT_OPTIONS if action in OPTION_ACTIONS else {}
+    unknown = [name for name in options if name not in available]
+    if unknown:
+        raise ModError(f"{context}: unknown option {', '.join(unknown)} for {action}")
+
+    parsed = dict(available)
+    for name, value in options.items():
+        if not isinstance(value, str) or value.lower() not in ("true", "false"):
+            raise ModError(f"{context}: option {name} must be true or false")
+
+        parsed[name] = value.lower() == "true"
+
+    return parsed
+
+
+def _parse_action(data: Any, number: int) -> ActionDefinition:
+    context = f"action {number}"
+    _check_keys(data, context, required=("id", "action", "entity"), optional=("values", "match", "options"))
+
+    action = _text(data, "action", context)
+    if action not in ACTION_TYPES:
+        raise ModError(f"{context}: unknown action type {action}, expected one of {', '.join(ACTION_TYPES)}")
+
+    for key, types in (("values", VALUES_REQUIRED), ("match", MATCH_REQUIRED)):
+        if action in types and key not in data:
+            raise ModError(f"{context}: {action} requires {key}")
+
+    if "match" in data and action not in MATCH_ALLOWED:
+        raise ModError(f"{context}: match is not allowed for {action}")
+
+    return ActionDefinition(
+        id=_text(data, "id", context),
+        action=action,
+        entity=_text(data, "entity", context),
+        values=_columns(data, "values", context),
+        match=_columns(data, "match", context),
+        options=_options(data, action, context),
+    )
+
+
+class Mod:
+    """A mod read from a YAML file, executing its actions in the given order."""
+
+    # implementation of each action type
+    action_classes: ClassVar[Mapping[str, type[BaseAction]]] = {}
+
+    def __init__(self, id: str, actions: Sequence[ActionDefinition], description: str = "") -> None:
+        self.id = id
+        self.description = description
+        self.actions = tuple(actions)
+        
+        # created here so that implementations can reject their definition before anything is executed
+        self._implementations = tuple(
+            self.action_classes[action.action](action) if action.action in self.action_classes else None
+            for action in self.actions
+        )
+
+    @classmethod
+    def load(cls, path: Path) -> Self:
+        """Read and validate a mod file, raising ModError if it is invalid."""
+        try:
+            data = yaml.load(path.read_text(encoding="utf-8-sig"), Loader=_ModLoader)
+
+            _check_keys(data, "mod", required=("id", "actions"), optional=("description",))
+            if not isinstance(data["actions"], list) or not data["actions"]:
+                raise ModError("mod: actions must be a non-empty list")
+            if not isinstance(data.get("description", ""), str):
+                raise ModError("mod: description must be a text")
+
+            return cls(
+                _text(data, "id", "mod"),
+                [_parse_action(action, number) for number, action in enumerate(data["actions"], start=1)],
+                data.get("description", ""),
+            )
+        
+        except (OSError, ValueError, yaml.YAMLError, ModError) as exc:
+            raise ModError(f"invalid mod file {path}: {exc}") from exc
+
+    def execute(self, database: sqlite3.Connection) -> None:
+        LOGGER.info("running mod %s", self.id)
+
+        for definition, implementation in zip(self.actions, self._implementations):
+            LOGGER.info("applying action %s", definition.id)
+            if implementation is None:
+                LOGGER.warning("action type %s is not implemented yet, skipping", definition.action)
+            else:
+                try:
+                    implementation.apply(database)
+                except ValueError as exc:
+                    raise ModError(f"mod {self.id}, action {definition.id}: {exc}") from exc
