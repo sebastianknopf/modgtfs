@@ -1,0 +1,8 @@
+id: sample_mod_6
+description: Sample Modification File 6. Combines another GTFS feed into the existing one.
+actions:
+  - id: sample_action_6
+    action: COMBINE
+    filename: ../input/gtfs_spnv.zip
+    identification:
+      stops: name,position
