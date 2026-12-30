@@ -1,0 +1,8 @@
+id: sample_mod_4
+description: Sample Modification File 4. Removes some route objects.
+actions:
+  - id: sample_action_4
+    action: REMOVE
+    entity: routes
+    match:
+      route_id: de:naldo:*

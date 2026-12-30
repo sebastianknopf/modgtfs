@@ -1,0 +1,21 @@
+id: sample_mod_3
+description: Sample Modification File 3. Adds a new entity with new columns to the GTFS feed.
+actions:
+  - id: sample_action_3.1
+    action: ADD
+    entity: vehicles
+    values:
+      vehicle_id: de:some:sample:vehicle:id1
+      vehicle_label: "Sample Vehicle, #1"
+    options:
+      create_entity_if_not_exists: true
+      create_column_if_not_exists: true
+  - id: sample_action_3.2
+    action: ADD
+    entity: vehicles
+    values:
+      vehicle_id: de:some:sample:vehicle:id2
+      vehicle_label: "Sample Vehicle, #2"
+    options:
+      create_entity_if_not_exists: true
+      create_column_if_not_exists: true

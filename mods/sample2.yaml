@@ -1,0 +1,10 @@
+id: sample_mod_2
+description: Sample Modification File 2. Updates an existing stop object.
+actions:
+  - id: sample_action_2
+    action: UPDATE
+    entity: stops
+    match:
+      stop_id: de:some:sample:stop:id
+    values:
+      stop_name: Updated Sample Stop

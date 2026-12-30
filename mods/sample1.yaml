@@ -1,5 +1,5 @@
 id: sample_mod_1
-description: Sample Modification File #1
+description: Sample Modification File 1. Adds a new stop object.
 actions:
   - id: sample_action_1
     action: ADD

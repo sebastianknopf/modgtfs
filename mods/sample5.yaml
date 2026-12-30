@@ -1,0 +1,13 @@
+id: sample_mod_5
+description: Sample Modification File 5. Retains routes of a specific pattern.
+actions:
+  - id: sample_action_5.1
+    action: RETAIN
+    entity: routes
+    match:
+      route_id: de:bodo:05*
+  - id: sample_action_5.2
+    action: RETAIN
+    entity: routes
+    match:
+      route_id: de:bodo:01*
