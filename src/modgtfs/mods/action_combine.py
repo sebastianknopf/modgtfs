@@ -6,7 +6,6 @@ import sqlite3
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import closing
-from datetime import date, datetime, timedelta
 from itertools import groupby
 from operator import itemgetter
 
@@ -19,17 +18,12 @@ from modgtfs.mods.base_action import (
     quote_identifier,
     table_columns,
 )
+from modgtfs.mods.identification import IDENTIFIABLE, Identifiable, Matcher, read_records, service_days
 
 LOGGER = logging.getLogger(__name__)
 
-# entities of the identification parameter with their ID
-IDENTIFIABLE_ENTITIES = {"agencies": "agency_id", "stops": "stop_id", "routes": "route_id", "trips": "trip_id"}
-# available ways to identify a record of the additional feed with one of the feed
-IDENTIFICATION_CRITERIA = ("id",)
-
 # relations of columns holding the ID of their record
 IDENTIFYING = (Relation.IDENTIFIES, Relation.IDENTIFIES_SHARED)
-WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
 class CombineAction(BaseAction):
@@ -46,11 +40,12 @@ class CombineAction(BaseAction):
             raise ValueError(f"file {definition.filename} not found")
 
         for entity, criteria in definition.identification.items():
-            if entity not in IDENTIFIABLE_ENTITIES:
-                raise ValueError(f"identification supports {', '.join(IDENTIFIABLE_ENTITIES)}, not {entity}")
+            if entity not in IDENTIFIABLE:
+                raise ValueError(f"identification supports {', '.join(IDENTIFIABLE)}, not {entity}")
             
-            if any(criterion not in IDENTIFICATION_CRITERIA for criterion in criteria):
-                raise ValueError(f"identification of {entity} supports {', '.join(IDENTIFICATION_CRITERIA)} only")
+            supported = IDENTIFIABLE[entity].criteria
+            if any(criterion not in supported for criterion in criteria):
+                raise ValueError(f"identification of {entity} supports {', '.join(supported)} only")
 
     def apply(self, database: sqlite3.Connection) -> None:
         # an empty path creates a temporary database which SQLite moves to disk as it grows
@@ -61,21 +56,28 @@ class CombineAction(BaseAction):
             _collect_ids(database)
 
             merge = _Merge(database, additional, self.option("remap_colliding_ids"))
-            identified = {IDENTIFIABLE_ENTITIES[entity] for entity in self.definition.identification}
             if self.option("combine_calendar_data"):
                 merge.services()
 
+            # IDs of an entity are resolved completely before the next one, which may be compared by them
+            for name, identifiable in IDENTIFIABLE.items():
+                if name in self.definition.identification:
+                    merge.identify(identifiable, self.definition.identification[name])
+                merge.ids(identifiable.id_column)
+
             targets = sorted({column.target for entity in SCHEMA.values() for column in entity.columns.values()
                               if column.relation in IDENTIFYING})
+            resolved = {identifiable.id_column for identifiable in IDENTIFIABLE.values()}
+            
             # shapes are resolved last, as re-using them depends on the stops and trips
             for target in targets:
-                if target != "shape_id":
-                    merge.ids(target, target in identified)
+                if target not in resolved and target != "shape_id":
+                    merge.ids(target)
             
             if self.option("combine_shape_data"):
                 merge.shapes()
             
-            merge.ids("shape_id", False)
+            merge.ids("shape_id")
 
             for entity in _entities(additional):
                 merge.insert(entity)
@@ -100,17 +102,17 @@ class _Merge:
 
     def services(self) -> None:
         """Use existing services for services of the additional feed being active on exactly the same days."""
-        existing = dict(_service_signatures(self.database))
-        by_signature: dict[bytes, str] = {}
-        for service, signature in existing.items():
-            if signature is not None:
-                by_signature.setdefault(signature, service)
+        existing = dict(service_days(self.database))
+        by_days: dict[int, str] = {}
+        for service, days in existing.items():
+            if days is not None:
+                by_days.setdefault(days, service)
 
-        for service, signature in _service_signatures(self.additional):
-            if signature is None:
+        for service, days in service_days(self.additional):
+            if days is None:
                 continue
 
-            match = service if existing.get(service) == signature else by_signature.get(signature)
+            match = service if existing.get(service) == days else by_days.get(days)
             if match is not None:
                 self.merged["service_id"].add(service)
                 if match != service:
@@ -118,8 +120,21 @@ class _Merge:
 
         LOGGER.debug("combined %d services with existing ones", len(self.merged["service_id"]))
 
-    def ids(self, target: str, identified: bool) -> None:
-        """Decide for each record of the additional feed with an existing ID whether it is merged or remapped."""
+    def identify(self, identifiable: Identifiable, criteria: Sequence[str]) -> None:
+        """Merge the records of the additional feed matching an existing record in all criteria."""
+        matcher = Matcher(read_records(self.database, identifiable, criteria, {}))
+        target = identifiable.id_column
+        for record in read_records(self.additional, identifiable, criteria, self.renamed):
+            match = matcher.match(record)
+            if match is not None:
+                self.merged[target].add(record.id)
+                if match != record.id:
+                    self.renamed[target][record.id] = match
+
+        LOGGER.debug("merged %d records identified by %s", len(self.merged[target]), target)
+
+    def ids(self, target: str) -> None:
+        """Give records of the additional feed which are not merged a new ID if their ID exists already."""
         columns = _present_columns(self.additional, target, *IDENTIFYING)
         if not columns:
             return
@@ -130,19 +145,10 @@ class _Merge:
             for entity, name in columns
         )
 
-        merged, colliding = 0, set()
-        for value, in self.additional.execute(query):
-            if value in self.merged[target] or not self._exists(target, value):
-                continue
-
-            if identified:
-                self.merged[target].add(value)
-                merged += 1
-            else:
-                colliding.add(value)
-
-        if merged:
-            LOGGER.debug("merged %d records identified by %s", merged, target)
+        colliding = {
+            value for value, in self.additional.execute(query)
+            if value not in self.merged[target] and self._exists(target, value)
+        }
         if colliding:
             self._remap(target, colliding, columns)
 
@@ -415,52 +421,6 @@ def _collect_ids(database: sqlite3.Connection) -> None:
                 f"FROM {quote_identifier('gtfs_' + entity)} WHERE {quote_identifier(name)} != ''",
                 (target,),
             )
-
-
-def _service_signatures(database: sqlite3.Connection) -> Iterator[tuple[str, bytes | None]]:
-    """Services with a digest of the days they are active on."""
-    weeks = {
-        service: week for service, *week in entity_rows(
-            database, "calendar", ["service_id", *WEEKDAYS, "start_date", "end_date"]
-        )
-    }
-
-    exceptions = entity_rows(
-        database, "calendar_dates", ["service_id", "date", "exception_type"], order_by='"service_id"'
-    )
-    
-    for service, rows in groupby(exceptions, key=itemgetter(0)):
-        yield service, _signature(weeks.pop(service, None), rows)
-
-    for service, week in weeks.items():
-        yield service, _signature(week, ())
-
-
-def _date(value: str) -> date:
-    return datetime.strptime(value, "%Y%m%d").date()
-
-
-def _signature(week: list[str] | None, exceptions: Iterable[tuple[str, ...]]) -> bytes | None:
-    """Digest of the days of a service, None if its dates are invalid."""
-    days = set()
-    try:
-        if week:
-            *weekdays, start, end = week
-            day, last = _date(start), _date(end)
-            while day <= last:
-                if weekdays[day.weekday()] == "1":
-                    days.add(day)
-                day += timedelta(days=1)
-
-        for _, exception_date, exception_type in exceptions:
-            if exception_type == "1":
-                days.add(_date(exception_date))
-            elif exception_type == "2":
-                days.discard(_date(exception_date))
-    except ValueError:
-        return None
-
-    return hashlib.sha256(",".join(day.isoformat() for day in sorted(days)).encode()).digest()
 
 
 def _stop_patterns(

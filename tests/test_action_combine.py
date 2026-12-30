@@ -57,9 +57,12 @@ def _database(tmp_path, feed):
 
 
 def _combine(tmp_path, database, additional=ADDITIONAL, identification=None, **options):
+    """Combine the additional feed, identification being entities to identify by ID or their criteria."""
+    if not isinstance(identification, dict):
+        identification = {entity: "id" for entity in identification or ()}
     definition = ActionDefinition(
         "a", "COMBINE", options=options, filename=_write_feed(tmp_path / "additional.zip", additional),
-        identification={entity: ("id",) for entity in identification or ()},
+        identification={entity: tuple(criteria.split(",")) for entity, criteria in identification.items()},
     )
     CombineAction(definition).apply(database)
 
@@ -152,6 +155,46 @@ def test_names_the_agencies_of_feeds_without_agency_id(tmp_path):
         assert _rows(database, "routes", "agency_id") == [(agencies[0],), (agencies[1],)]
 
 
+def test_identifies_records_by_their_values_and_refers_to_the_existing_ones(tmp_path):
+    feed = {
+        "stops": "stop_id,stop_name\nP1,Central Station\nP2,Market Square North Side\n",
+        "routes": "route_id,route_short_name,route_type\nR1,10,3\n",
+        "calendar_dates": "service_id,date,exception_type\nS,20260105,1\nS,20260106,1\n",
+        "trips": "trip_id,route_id,service_id\nT1,R1,S\n",
+        "stop_times": "trip_id,departure_time,stop_id,stop_sequence\nT1,08:00:00,P1,1\nT1,08:05:00,P2,2\n",
+    }
+    additional = {
+        "stops": "stop_id,stop_name\nX1,central station\nX2,Market Square North Sde\n",
+        "routes": "route_id,route_short_name,route_type\nY1,10,3\n",
+        "calendar_dates": "service_id,date,exception_type\nFEWER,20260106,1\nMORE,20260106,1\nMORE,20260107,1\n",
+        # the second trip starts at another time and the third one runs on a day the existing one does not
+        "trips": "trip_id,route_id,service_id\nZ1,Y1,FEWER\nZ2,Y1,FEWER\nZ3,Y1,MORE\n",
+        "stop_times": "trip_id,departure_time,stop_id,stop_sequence\n"
+                      "Z1,8:00:00,X1,1\nZ2,09:00:00,X1,1\nZ2,09:05:00,X2,2\nZ3,08:00:00,X1,1\n",
+        "transfers": "from_stop_id,to_stop_id\nX1,X2\n",
+    }
+    with closing(_database(tmp_path, feed)) as database:
+        _combine(tmp_path, database, additional, identification={
+            "stops": "name", "routes": "short_name,type", "trips": "start_time,start_stop_id,route_id",
+        })
+
+        assert _rows(database, "stops", "stop_id") == [("P1",), ("P2",)]
+        assert _rows(database, "routes", "route_id") == [("R1",)]
+        assert _rows(database, "trips", "trip_id", "route_id") == [("T1", "R1"), ("Z2", "R1"), ("Z3", "R1")]
+        assert _rows(database, "stop_times", "trip_id", "stop_id")[2:] == [("Z2", "P1"), ("Z2", "P2"), ("Z3", "P1")]
+        assert _rows(database, "transfers", "from_stop_id", "to_stop_id") == [("P1", "P2")]
+
+
+def test_identifies_stops_by_position_and_name(tmp_path):
+    feed = {"stops": "stop_id,stop_name,stop_lat,stop_lon\nP1,North,48.0,9.5\nP2,South,48.0002,9.5\n"}
+    # both existing stops are close to X1, only one of them has the same name, X3 has no position
+    additional = {"stops": "stop_id,stop_name,stop_lat,stop_lon\nX1,North,48.0001,9.5\nX3,South,,\n"}
+    with closing(_database(tmp_path, feed)) as database:
+        _combine(tmp_path, database, additional, identification={"stops": "position,name"})
+
+        assert _rows(database, "stops", "stop_id") == [("P1",), ("P2",), ("X3",)]
+
+
 def test_is_applied_by_a_mod_with_a_file_next_to_it(tmp_path, database):
     _write_feed(tmp_path / "additional.zip", ADDITIONAL)
     path = tmp_path / "combine.mod"
@@ -178,7 +221,9 @@ actions:
 @pytest.mark.parametrize("parameters, message", [
     ("filename: missing.zip", "not found"),
     ("filename: additional.zip, identification: {levels: id}", "supports agencies, stops, routes, trips"),
-    ("filename: additional.zip, identification: {stops: 'id,name'}", "supports id only"),
+    ("filename: additional.zip, identification: {stops: 'id,short_name'}",
+     "identification of stops supports id, name, position"),
+    ("filename: additional.zip, identification: {agencies: name}", "identification of agencies supports id only"),
     ("filename: additional.zip, entity: stops", "unknown entity"),
     ("filename: additional.zip, options: {remove_entity_if_empty: true}", "unknown option"),
 ])
