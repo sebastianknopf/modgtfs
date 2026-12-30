@@ -8,10 +8,17 @@ from typing import Any, ClassVar, Self
 import yaml
 
 from modgtfs.mods.action_add import AddAction
+from modgtfs.mods.action_combine import CombineAction
 from modgtfs.mods.action_remove import RemoveAction
 from modgtfs.mods.action_retain import RetainAction
 from modgtfs.mods.action_update import UpdateAction
-from modgtfs.mods.base_action import DEFAULT_OPTIONS, OPTION_ACTIONS, ActionDefinition, BaseAction
+from modgtfs.mods.base_action import (
+    COMBINE_OPTIONS,
+    DEFAULT_OPTIONS,
+    OPTION_ACTIONS,
+    ActionDefinition,
+    BaseAction,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -74,7 +81,7 @@ def _options(data: dict, action: str, context: str) -> dict[str, bool]:
     if not isinstance(options, dict):
         raise ModError(f"{context}: options must be a mapping")
 
-    available = DEFAULT_OPTIONS if action in OPTION_ACTIONS else {}
+    available = DEFAULT_OPTIONS if action in OPTION_ACTIONS else COMBINE_OPTIONS if action == "COMBINE" else {}
     unknown = [name for name in options if name not in available]
     if unknown:
         raise ModError(f"{context}: unknown option {', '.join(unknown)} for {action}")
@@ -89,8 +96,32 @@ def _options(data: dict, action: str, context: str) -> dict[str, bool]:
     return parsed
 
 
-def _parse_action(data: Any, number: int) -> ActionDefinition:
+def _parse_combine(data: dict, context: str, directory: Path) -> ActionDefinition:
+    _check_keys(data, context, required=("id", "action", "filename"), optional=("identification", "options"))
+
+    identification = data.get("identification") or {}
+    if (not isinstance(identification, dict)
+            or not all(isinstance(criteria, str) for criteria in identification.values())):
+        raise ModError(f"{context}: identification must be a mapping of entities to comma-separated criteria")
+
+    return ActionDefinition(
+        id=_text(data, "id", context),
+        action="COMBINE",
+        options=_options(data, "COMBINE", context),
+        # relative file names refer to the directory of the mod file
+        filename=directory / _text(data, "filename", context),
+        identification={
+            entity: tuple(criterion.strip() for criterion in criteria.split(","))
+            for entity, criteria in identification.items()
+        },
+    )
+
+
+def _parse_action(data: Any, number: int, directory: Path) -> ActionDefinition:
     context = f"action {number}"
+    if isinstance(data, dict) and data.get("action") == "COMBINE":
+        return _parse_combine(data, context, directory)
+
     _check_keys(data, context, required=("id", "action", "entity"), optional=("values", "match", "options"))
 
     action = _text(data, "action", context)
@@ -120,6 +151,7 @@ class Mod:
     # implementation of each action type
     action_classes: ClassVar[Mapping[str, type[BaseAction]]] = {
         "ADD": AddAction,
+        "COMBINE": CombineAction,
         "REMOVE": RemoveAction,
         "RETAIN": RetainAction,
         "UPDATE": UpdateAction,
@@ -164,7 +196,7 @@ class Mod:
 
             return cls(
                 _text(data, "id", "mod"),
-                [_parse_action(action, number) for number, action in enumerate(data["actions"], start=1)],
+                [_parse_action(action, number, path.parent) for number, action in enumerate(data["actions"], start=1)],
                 data.get("description", ""),
             )
         

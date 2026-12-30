@@ -2,10 +2,13 @@
 import logging
 import sqlite3
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping
 
 from modgtfs.gtfs.schema import SCHEMA, Column, Relation, find_columns, reference_names
 from modgtfs.mods.base_action import ActionDefinition, BaseAction, quote_identifier
+from modgtfs.mods.base_action import entity_rows as _rows
+from modgtfs.mods.base_action import select_texts as _selected
+from modgtfs.mods.base_action import table_columns as _columns
 
 LOGGER = logging.getLogger(__name__)
 
@@ -76,25 +79,6 @@ class RetainAction(BaseAction):
             agencies.update(agency_ids)
 
         return agencies, routes
-
-
-def _columns(database: sqlite3.Connection, table: str) -> list[str]:
-    return [row[0] for row in database.execute("SELECT name FROM pragma_table_info(?)", (table,))]
-
-
-def _selected(existing: list[str], columns: Sequence[str]) -> str:
-    """SQL expressions of the columns as texts, missing values and columns being empty."""
-    return ", ".join(
-        f"COALESCE(CAST({quote_identifier(column)} AS TEXT), '')" if column in existing else "''"
-        for column in columns
-    )
-
-
-def _rows(database: sqlite3.Connection, entity: str, columns: Sequence[str]) -> Iterator[tuple[str, ...]]:
-    table = "gtfs_" + entity
-    existing = _columns(database, table)
-    if existing:
-        yield from database.execute(f"SELECT {_selected(existing, columns)} FROM {quote_identifier(table)}")
 
 
 def _is_key(column: Column) -> bool:

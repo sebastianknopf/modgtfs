@@ -36,6 +36,8 @@ class Column:
     general_if_unused: bool = False
     # an empty value means that the row needs all records instead of none
     empty_refers_to_all: bool = False
+    # the rows make up the referenced record and are only taken over together with it
+    composes: bool = False
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,10 @@ class Entity:
     record_id: tuple[str, ...] = ()
     # whether every feed needs this entity
     required: bool = False
+    # columns being unique together, only needed for entities relating records to each other
+    primary_key: tuple[str, ...] = ()
+    # whether the entity has a single row only
+    singleton: bool = False
 
 
 def identifies(target: str) -> Column:
@@ -55,8 +61,8 @@ def identifies_shared(target: str, general_if_unused: bool = False) -> Column:
     return Column(Relation.IDENTIFIES_SHARED, target, general_if_unused=general_if_unused)
 
 
-def belongs_to(target: str) -> Column:
-    return Column(Relation.BELONGS_TO, target)
+def belongs_to(target: str, composes: bool = False) -> Column:
+    return Column(Relation.BELONGS_TO, target, composes=composes)
 
 
 def refers_to(
@@ -86,7 +92,9 @@ SCHEMA: Mapping[str, Entity] = {
         "ticketing_deep_link_id": refers_to("ticketing_deep_link_id"),
     }, record_id=("route_id",), required=True),
     "networks": Entity({"network_id": identifies_shared("network_id")}),
-    "route_networks": Entity({"route_id": belongs_to("route_id"), "network_id": refers_to("network_id")}),
+    "route_networks": Entity(
+        {"route_id": belongs_to("route_id"), "network_id": refers_to("network_id")}, primary_key=("route_id",)
+    ),
     # timetable
     "trips": Entity({
         "trip_id": identifies("trip_id"),
@@ -95,14 +103,14 @@ SCHEMA: Mapping[str, Entity] = {
         "shape_id": refers_to("shape_id"),
     }, record_id=("trip_id",), required=True),
     "stop_times": Entity({
-        "trip_id": belongs_to("trip_id"),
+        "trip_id": belongs_to("trip_id", composes=True),
         "stop_id": refers_to("stop_id"),
         "location_group_id": refers_to("location_group_id"),
         "location_id": refers_to("location_id"),
         "pickup_booking_rule_id": refers_to("booking_rule_id"),
         "drop_off_booking_rule_id": refers_to("booking_rule_id"),
     }, record_id=("trip_id", "stop_sequence"), required=True),
-    "frequencies": Entity({"trip_id": belongs_to("trip_id")}),
+    "frequencies": Entity({"trip_id": belongs_to("trip_id", composes=True)}),
     # flexible services
     "location_groups": Entity({"location_group_id": identifies_shared("location_group_id")}),
     "location_group_stops": Entity({
@@ -134,7 +142,7 @@ SCHEMA: Mapping[str, Entity] = {
         "to_route_id": belongs_to("route_id"),
         "from_trip_id": belongs_to("trip_id"),
         "to_trip_id": belongs_to("trip_id"),
-    }),
+    }, primary_key=("from_stop_id", "to_stop_id", "from_route_id", "to_route_id", "from_trip_id", "to_trip_id")),
     # fares
     "fare_rules": Entity({
         "fare_id": describes("fare_id"),
@@ -158,18 +166,23 @@ SCHEMA: Mapping[str, Entity] = {
         "from_timeframe_group_id": refers_to("timeframe_group_id"),
         "to_timeframe_group_id": refers_to("timeframe_group_id"),
         "fare_product_id": refers_to("fare_product_id"),
-    }),
+    }, primary_key=(
+        "network_id", "from_area_id", "to_area_id", "from_timeframe_group_id", "to_timeframe_group_id",
+        "fare_product_id",
+    )),
     "fare_leg_join_rules": Entity({
         "from_network_id": belongs_to("network_id"),
         "to_network_id": belongs_to("network_id"),
         "from_stop_id": belongs_to("stop_id"),
         "to_stop_id": belongs_to("stop_id"),
-    }),
+    }, primary_key=("from_network_id", "to_network_id", "from_stop_id", "to_stop_id")),
     "fare_transfer_rules": Entity({
         "from_leg_group_id": belongs_to("leg_group_id"),
         "to_leg_group_id": belongs_to("leg_group_id"),
         "fare_product_id": refers_to("fare_product_id"),
-    }),
+    }, primary_key=(
+        "from_leg_group_id", "to_leg_group_id", "fare_product_id", "transfer_count", "duration_limit",
+    )),
     "timeframes": Entity({
         "timeframe_group_id": identifies_shared("timeframe_group_id"),
         "service_id": refers_to("service_id"),
@@ -188,7 +201,9 @@ SCHEMA: Mapping[str, Entity] = {
     "shapes": Entity({"shape_id": identifies_shared("shape_id")}),
     # ticketing extension, deep links are referred to by agency and routes
     "ticketing_deep_links": Entity({"ticketing_deep_link_id": identifies_shared("ticketing_deep_link_id")}),
-    "ticketing_identifiers": Entity({"stop_id": belongs_to("stop_id"), "agency_id": belongs_to("agency_id")}),
+    "ticketing_identifiers": Entity(
+        {"stop_id": belongs_to("stop_id"), "agency_id": belongs_to("agency_id")}, primary_key=("stop_id", "agency_id")
+    ),
     # notices extension (draft)
     "trip_segments": Entity({
         "trip_segment_id": identifies("trip_segment_id"),
@@ -206,8 +221,10 @@ SCHEMA: Mapping[str, Entity] = {
         "route_id": belongs_to("route_id"),
         "trip_id": belongs_to("trip_id"),
     }, record_id=("attribution_id",)),
-    "translations": Entity(),
-    "feed_info": Entity(),
+    "translations": Entity(
+        primary_key=("table_name", "field_name", "language", "record_id", "record_sub_id", "field_value")
+    ),
+    "feed_info": Entity(singleton=True),
 }
 
 

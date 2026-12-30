@@ -2,8 +2,9 @@
 import logging
 import sqlite3
 from abc import ABC, abstractmethod
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import ClassVar
 
 LOGGER = logging.getLogger(__name__)
@@ -17,9 +18,40 @@ DEFAULT_OPTIONS: Mapping[str, bool] = {
 }
 OPTION_ACTIONS = frozenset({"ADD", "UPDATE", "REMOVE"})
 
+# options of the COMBINE action with their default values
+COMBINE_OPTIONS: Mapping[str, bool] = {
+    "combine_calendar_data": True,
+    "combine_shape_data": True,
+    "remap_colliding_ids": True,
+}
+
 
 def quote_identifier(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
+
+
+def table_columns(database: sqlite3.Connection, table: str) -> list[str]:
+    """Columns of the table, empty if the table does not exist."""
+    return [row[0] for row in database.execute("SELECT name FROM pragma_table_info(?)", (table,))]
+
+
+def select_texts(existing: list[str], columns: Sequence[str]) -> str:
+    """SQL expressions of the columns as texts, missing values and columns being empty."""
+    return ", ".join(
+        f"COALESCE(CAST({quote_identifier(column)} AS TEXT), '')" if column in existing else "''"
+        for column in columns
+    )
+
+
+def entity_rows(
+    database: sqlite3.Connection, entity: str, columns: Sequence[str], order_by: str = ""
+) -> Iterator[tuple[str, ...]]:
+    """Rows of the columns of an entity as texts, nothing if the entity does not exist."""
+    table = "gtfs_" + entity
+    existing = table_columns(database, table)
+    if existing:
+        order = f" ORDER BY {order_by}" if order_by else ""
+        yield from database.execute(f"SELECT {select_texts(existing, columns)} FROM {quote_identifier(table)}{order}")
 
 
 @dataclass(frozen=True)
@@ -28,10 +60,14 @@ class ActionDefinition:
 
     id: str
     action: str
-    entity: str
+    entity: str = ""
     values: Mapping[str, str] = field(default_factory=dict)
     match: Mapping[str, str] = field(default_factory=dict)
     options: Mapping[str, bool] = field(default_factory=dict)
+    
+    # parameters of the COMBINE action
+    filename: Path | None = None
+    identification: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 class BaseAction(ABC):
@@ -62,11 +98,11 @@ class BaseAction(ABC):
         return "gtfs_" + self.definition.entity
 
     def option(self, name: str) -> bool:
-        return self.definition.options.get(name, DEFAULT_OPTIONS[name])
+        return self.definition.options.get(name, {**DEFAULT_OPTIONS, **COMBINE_OPTIONS}[name])
 
     def columns(self, database: sqlite3.Connection) -> list[str]:
         """Columns of the entity, empty if the entity does not exist."""
-        return [row[0] for row in database.execute("SELECT name FROM pragma_table_info(?)", (self.table,))]
+        return table_columns(database, self.table)
 
     def ensure_entity(self, database: sqlite3.Connection) -> None:
         """Create a missing entity with the columns in values if create_entity_if_not_exists is set, fail otherwise."""
