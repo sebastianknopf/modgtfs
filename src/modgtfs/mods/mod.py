@@ -7,6 +7,9 @@ from typing import Any, ClassVar, Self
 
 import yaml
 
+from modgtfs.mods.action_add import AddAction
+from modgtfs.mods.action_remove import RemoveAction
+from modgtfs.mods.action_update import UpdateAction
 from modgtfs.mods.base_action import DEFAULT_OPTIONS, OPTION_ACTIONS, ActionDefinition, BaseAction
 
 LOGGER = logging.getLogger(__name__)
@@ -114,7 +117,11 @@ class Mod:
     """A mod read from a YAML file, executing its actions in the given order."""
 
     # implementation of each action type
-    action_classes: ClassVar[Mapping[str, type[BaseAction]]] = {}
+    action_classes: ClassVar[Mapping[str, type[BaseAction]]] = {
+        "ADD": AddAction,
+        "REMOVE": RemoveAction,
+        "UPDATE": UpdateAction,
+    }
 
     def __init__(self, id: str, actions: Sequence[ActionDefinition], description: str = "") -> None:
         self.id = id

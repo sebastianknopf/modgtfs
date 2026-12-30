@@ -100,6 +100,19 @@ class BaseAction(ABC):
                 f"ALTER TABLE {quote_identifier(self.table)} ADD COLUMN {quote_identifier(name)} TEXT"
             )
 
+    def match_condition(self) -> tuple[str, list[str]]:
+        """SQL condition and its parameters selecting the rows of match, every row if there is no match.
+
+        All columns must match, * is a wildcard and NULL is treated as empty text. The columns must exist,
+        see ensure_columns.
+        """
+        match = self.definition.match
+        condition = " AND ".join(f"COALESCE({quote_identifier(name)}, '') GLOB ?" for name in match)
+        # only * is a wildcard, so the other special characters of GLOB need to be escaped
+        patterns = [value.replace("[", "[[]").replace("?", "[?]") for value in match.values()]
+
+        return condition or "1", patterns
+
     def remove_empty_columns(self, database: sqlite3.Connection) -> None:
         """Delete all columns being NULL or empty in every row if remove_column_if_null_or_empty is set.
 
