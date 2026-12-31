@@ -9,18 +9,12 @@ from typing import ClassVar
 
 LOGGER = logging.getLogger(__name__)
 
-# options of the actions in OPTION_ACTIONS with their default values
+# options of all actions except COMBINE with their default values, an action may not respect each of them
 DEFAULT_OPTIONS: Mapping[str, bool] = {
     "create_entity_if_not_exists": False,
     "create_column_if_not_exists": False,
     "remove_column_if_null_or_empty": False,
     "remove_entity_if_empty": False,
-}
-OPTION_ACTIONS = frozenset({"ADD", "UPDATE", "REMOVE"})
-
-# options of the RETAIN action with their default values
-RETAIN_OPTIONS: Mapping[str, bool] = {
-    "remove_entity_if_empty": DEFAULT_OPTIONS["remove_entity_if_empty"],
 }
 
 # options of the COMBINE action with their default values

@@ -12,14 +12,7 @@ from modgtfs.mods.action_combine import CombineAction
 from modgtfs.mods.action_remove import RemoveAction
 from modgtfs.mods.action_retain import RetainAction
 from modgtfs.mods.action_update import UpdateAction
-from modgtfs.mods.base_action import (
-    COMBINE_OPTIONS,
-    DEFAULT_OPTIONS,
-    OPTION_ACTIONS,
-    RETAIN_OPTIONS,
-    ActionDefinition,
-    BaseAction,
-)
+from modgtfs.mods.base_action import COMBINE_OPTIONS, DEFAULT_OPTIONS, ActionDefinition, BaseAction
 
 LOGGER = logging.getLogger(__name__)
 
@@ -82,11 +75,7 @@ def _options(data: dict, action: str, context: str) -> dict[str, bool]:
     if not isinstance(options, dict):
         raise ModError(f"{context}: options must be a mapping")
 
-    if action in OPTION_ACTIONS:
-        available = DEFAULT_OPTIONS
-    else:
-        available = {"RETAIN": RETAIN_OPTIONS, "COMBINE": COMBINE_OPTIONS}.get(action, {})
-    
+    available = COMBINE_OPTIONS if action == "COMBINE" else DEFAULT_OPTIONS
     unknown = [name for name in options if name not in available]
     if unknown:
         raise ModError(f"{context}: unknown option {', '.join(unknown)} for {action}")

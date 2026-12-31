@@ -50,6 +50,17 @@ def test_loads_mod_with_values_as_text(tmp_path):
     }
 
 
+def test_retain_accepts_all_default_options(tmp_path):
+    content = _action("action: RETAIN, match: {a: 1}, options: {create_column_if_not_exists: true}").replace(
+        "entity: stops", "entity: routes"
+    )
+
+    mod = Mod.load(_mod(tmp_path / "valid.mod", content))
+
+    assert mod.actions[0].options["create_column_if_not_exists"] is True
+    assert len(mod.actions[0].options) == 4
+
+
 def test_given_options_override_the_defaults(tmp_path):
     content = _action("action: REMOVE, options: {remove_entity_if_empty: true}")
 
@@ -83,7 +94,6 @@ def _action(body):
     ("id: m\nactions:\n  - {id: a, action: COMBINE, filename: f.zip, options: [a]}\n", "options must be a mapping"),
     (_action("action: REMOVE, options: {unknown: true}"), "unknown option unknown"),
     (_action("action: REMOVE, options: {remove_entity_if_empty: yes}"), "must be true or false"),
-    (_action("action: RETAIN, match: {a: 1}, options: {create_entity_if_not_exists: true}"), "for RETAIN"),
 ])
 def test_rejects_invalid_mods(tmp_path, content, message):
     with pytest.raises(ModError, match=message):

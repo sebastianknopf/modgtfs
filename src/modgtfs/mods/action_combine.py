@@ -149,6 +149,7 @@ class _Merge:
             value for value, in self.additional.execute(query)
             if value not in self.merged[target] and self._exists(target, value)
         }
+        
         if colliding:
             self._remap(target, colliding, columns)
 
