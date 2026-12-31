@@ -5,7 +5,7 @@ import pytest
 
 from modgtfs.mods.action_update import UpdateAction
 from modgtfs.mods.base_action import ActionDefinition
-from modgtfs.mods.mod import Mod
+from modgtfs.mods.mod import Mod, ModError
 
 STOPS = [("de:1", "Main", "x"), ("de:2", "Main", ""), ("at:3", "Side", None)]
 
@@ -88,6 +88,37 @@ def test_warns_if_no_row_is_updated(database, caplog, match, entity, warned):
     _update({"stop_name": "N"}, match, entity, create_entity_if_not_exists=True).apply(database)
 
     assert (f"no matching rows updated in entity {entity}" in caplog.messages) is warned
+
+
+def test_evaluates_expressions_with_the_values_before_the_update(database):
+    _update({"stop_id": "{stop_name}-{stop_id}", "stop_name": "{stop_id[-1]}{stop_desc}"}, {"stop_id": "*:*"}).apply(
+        database
+    )
+
+    assert _rows(database) == [("Main-de:1", "1x", "x"), ("Main-de:2", "2", ""), ("Side-at:3", "3", None)]
+
+
+@pytest.mark.parametrize("value, message", [
+    ("{unknown}", "unknown column unknown"),
+    # fails for the second row only
+    ("{stop_desc[0]}", "out of range"),
+])
+def test_failing_expressions_do_not_change_any_row(database, value, message):
+    with pytest.raises(ValueError, match=message):
+        _update({"stop_name": value}).apply(database)
+
+    assert _rows(database) == STOPS
+
+
+def test_rejects_a_mod_with_a_forbidden_expression(tmp_path):
+    path = tmp_path / "update.mod"
+    path.write_text(
+        "id: m\nactions:\n  - {id: a, action: UPDATE, entity: stops, values: {stop_name: '{open(1)}'}}\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ModError, match="invalid expression"):
+        Mod.load(path)
 
 
 def test_is_applied_by_a_mod(tmp_path, database):
