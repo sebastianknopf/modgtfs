@@ -23,7 +23,8 @@ Ids = defaultdict[str, set[str]]
 class RetainAction(BaseAction):
     """Reduce the feed to the matched agencies and routes and everything related to them.
 
-    All RETAIN actions of a mod are performed as one, retaining what any of them matches.
+    All RETAIN actions of a mod are performed as one, retaining what any of them matches. Empty entities are
+    removed if any of them has remove_entity_if_empty set, except for those every feed needs.
     """
 
     combinable = True
@@ -39,7 +40,8 @@ class RetainAction(BaseAction):
 
         used_ids = _used_ids(database)
         retained_ids = _related_ids(database, {"agency_id": agencies, "route_id": routes}, used_ids)
-        _remove_unrelated(database, retained_ids, used_ids)
+        remove_empty = any(action.option("remove_entity_if_empty") for action in self.combined_actions)
+        _remove_unrelated(database, retained_ids, used_ids, remove_empty)
 
     def _select(self, database: sqlite3.Connection) -> tuple[set[str], set[str]]:
         """IDs of the agencies and routes to retain according to all combined actions."""
@@ -235,12 +237,13 @@ def _recorded_ids(database: sqlite3.Connection, targets: set[str]) -> Ids:
     return recorded_ids
 
 
-def _remove_unrelated(database: sqlite3.Connection, retained_ids: Ids, used_ids: Ids) -> None:
+def _remove_unrelated(database: sqlite3.Connection, retained_ids: Ids, used_ids: Ids, remove_empty: bool) -> None:
     entities = [
         name.removeprefix("gtfs_") for name, in database.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'gtfs_*' ORDER BY name"
         )
     ]
+    
     previous_counts = {entity: _count(database, entity) for entity in entities}
 
     custom_entities = [entity for entity in entities if entity not in SCHEMA]
@@ -268,6 +271,7 @@ def _remove_unrelated(database: sqlite3.Connection, retained_ids: Ids, used_ids:
     _remove_orphaned_details(database)
     remaining_ids = _recorded_ids(database, custom_targets)
     removed_ids = {target: previous_ids[target] - remaining_ids[target] for target in custom_targets}
+    
     _remove_custom_references(database, custom_entities, removed_ids)
     _remove_orphaned_translations(database)
 
@@ -277,7 +281,7 @@ def _remove_unrelated(database: sqlite3.Connection, retained_ids: Ids, used_ids:
             LOGGER.debug("removed %d rows from entity %s", previous_counts[entity] - count, entity)
         
         required = entity in SCHEMA and SCHEMA[entity].required
-        if not count and previous_counts[entity] and not required:
+        if remove_empty and not count and not required:
             LOGGER.debug("removing empty entity %s", entity)
             database.execute(f"DROP TABLE {quote_identifier('gtfs_' + entity)}")
 

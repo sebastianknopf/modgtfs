@@ -18,6 +18,11 @@ DEFAULT_OPTIONS: Mapping[str, bool] = {
 }
 OPTION_ACTIONS = frozenset({"ADD", "UPDATE", "REMOVE"})
 
+# options of the RETAIN action with their default values
+RETAIN_OPTIONS: Mapping[str, bool] = {
+    "remove_entity_if_empty": DEFAULT_OPTIONS["remove_entity_if_empty"],
+}
+
 # options of the COMBINE action with their default values
 COMBINE_OPTIONS: Mapping[str, bool] = {
     "combine_calendar_data": True,

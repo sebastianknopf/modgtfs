@@ -71,8 +71,8 @@ def database():
         yield connection
 
 
-def _retain(entity, match, action_id="a"):
-    return RetainAction(ActionDefinition(action_id, "RETAIN", entity, match=match))
+def _retain(entity, match, action_id="a", **options):
+    return RetainAction(ActionDefinition(action_id, "RETAIN", entity, match=match, options=options))
 
 
 def _first_columns(database):
@@ -92,6 +92,7 @@ def test_retains_everything_related_to_an_agency(database):
         "stops": ["B1", "E1", "P1", "ST1"],
         "levels": ["L1"],
         "calendar": ["S1", "S4"],
+        "calendar_dates": [],
         "shapes": ["SH1"],
         "transfers": ["P1"],
         "pathways": ["PW1"],
@@ -113,6 +114,31 @@ def test_retains_everything_related_to_an_agency(database):
         "feed_info": ["Publisher"],
         "vehicles": ["V1"],
     }
+
+
+@pytest.mark.parametrize("options, removed", [
+    ([{}, {}], set()),
+    # one of the combined actions is enough
+    ([{}, {"remove_entity_if_empty": True}], {"calendar_dates", "already_empty"}),
+])
+def test_removes_empty_entities_only_if_allowed(options, removed):
+    # only the removed agency has trips
+    feed = {
+        "agency": ("agency_id", [("A1",), ("A2",)]),
+        "routes": ("route_id agency_id", [("R1", "A1"), ("R2", "A2")]),
+        "trips": ("trip_id route_id service_id", [("T2", "R2", "S2")]),
+        "calendar_dates": ("service_id", [("S2",)]),
+        "already_empty": ("value", []),
+    }
+    first, second = options
+    action = _retain("agency", {"agency_id": "A1"}, **first)
+    action.combine(_retain("agency", {"agency_id": "A1"}, "b", **second))
+
+    with closing(_database(feed)) as database:
+        action.apply(database)
+
+        # trips is empty too, but every feed needs it
+        assert set(feed) - set(_first_columns(database)) == removed
 
 
 def test_retaining_routes_keeps_their_agencies(database):
