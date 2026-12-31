@@ -42,7 +42,7 @@ class Identifiable:
 
 # in the order of identification, as trips are compared by their stops and routes
 IDENTIFIABLE = {
-    "agencies": Identifiable("agency", "agency_id", {"id": "agency_id"}),
+    "agency": Identifiable("agency", "agency_id", {"id": "agency_id"}),
     
     # position is not a column of stops, it is made of stop_lat and stop_lon
     "stops": Identifiable("stops", "stop_id", {"id": "stop_id", "name": "stop_name", "position": "position"}),

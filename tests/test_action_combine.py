@@ -98,7 +98,7 @@ def test_remaps_colliding_ids_and_their_references(tmp_path, database):
 
 
 def test_merges_identified_records(tmp_path, database):
-    _combine(tmp_path, database, identification=["agencies", "stops", "routes", "trips"])
+    _combine(tmp_path, database, identification=["agency", "stops", "routes", "trips"])
 
     assert _rows(database, "agency", "agency_name") == [("One",)]
     assert _rows(database, "routes", "route_id") == [("R1",)]
@@ -220,10 +220,11 @@ actions:
 
 @pytest.mark.parametrize("parameters, message", [
     ("filename: missing.zip", "not found"),
-    ("filename: additional.zip, identification: {levels: id}", "supports agencies, stops, routes, trips"),
+    ("filename: additional.zip, identification: {levels: id}", "supports agency, stops, routes, trips"),
     ("filename: additional.zip, identification: {stops: 'id,short_name'}",
      "identification of stops supports id, name, position"),
-    ("filename: additional.zip, identification: {agencies: name}", "identification of agencies supports id only"),
+    ("filename: additional.zip, identification: {agency: name}", "identification of agency supports id only"),
+    ("filename: additional.zip, identification: {agencies: id}", "supports agency, stops, routes, trips, not agencies"),
     ("filename: additional.zip, entity: stops", "unknown entity"),
     ("filename: additional.zip, options: {remove_entity_if_empty: true}", "unknown option"),
 ])
